@@ -181,6 +181,10 @@ def evaluate_page(controller, gold_path: Path):
         "field_f1": field_f1(gold.get("fields"), (result.get("metadata") or {}).get("structured") or result.get("structured")),
         "seconds": round(elapsed, 1),
         "predicted_text": result.get("raw_text", ""),
+        "ai_corrected": [[f.get("original"), f.get("word")] for b in blocks for f in b.get("review") or []
+                         if f.get("kind") == "ai_corrected"],
+        "ai_suggested": sum(1 for b in blocks for f in b.get("review") or [] if f.get("ai_suggestion")
+                            and f.get("kind") != "ai_corrected"),
     }
     return report
 
@@ -200,7 +204,11 @@ def main():
     if args.only:
         wanted = set(args.only.split(","))
         pages = [p for p in pages if p.stem in wanted]
-    reports = [evaluate_page(controller, p) for p in pages]
+    reports = []
+    for n, p in enumerate(pages, 1):
+        reports.append(evaluate_page(controller, p))
+        r = reports[-1]
+        print(f"[{n}/{len(pages)}] {r['page']}: line_cer {r['line_cer']}, {r['seconds']} s", flush=True)
 
     def agg(rows, key):
         vals = [r[key] for r in rows if r[key] is not None]

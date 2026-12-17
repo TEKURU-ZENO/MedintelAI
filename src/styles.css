@@ -148,3 +148,35 @@ button, input, textarea, select { font-family: var(--font-ui); }
 .review-chips button{border:1px solid #cad5ef;background:#f7f9ff;color:#4266ef;border-radius:12px;padding:3px 9px;font-size:10px}
 .review-chips button:hover{background:#4266ef;color:#fff}
 .review-chips button.ai{border-style:dashed}
+/* Field evidence: extracted facts with their source and review state */
+.page-check{font-size:12px!important}
+.page-check.ready{color:#169c70}
+.page-check.review{color:#c48a35}
+.page-check.low{color:#c24646}
+.review-note.reliability.ready{color:#16865f;background:#eaf8f1}
+.review-note.reliability.low{color:#b13d3d;background:#fdeeee}
+.field-item.needs_review{border-color:#f3dcb4}
+.field-item.confirmed{border-color:#cdebdc;background:#fbfefc}
+.review-kind.field-needs_review{background:#fff5e7;color:#b77a22}
+.review-kind.field-unverified{background:#f0f3f8;color:#6c7890}
+.review-kind.field-confirmed{background:#eaf8f1;color:#169c70}
+.review-kind.critical{background:#fdeeee;color:#c24646}
+.field-values{display:flex;flex-wrap:wrap;gap:6px 18px}
+.field-values>div{display:grid;gap:2px}
+.field-values span{font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.field-values b{font-size:12px;color:var(--ink);overflow-wrap:anywhere}
+.field-values b.confirmed{color:#169c70}
+.field-reasons{margin:0;padding-left:15px;font-size:9px;color:#8a6a2f;display:grid;gap:2px}
+.review-chips button.edit{border-style:dashed;color:#6c7890;border-color:#d5dbe6;background:#fff}
+.field-edit{display:flex;gap:6px;align-items:center}
+.field-edit input{flex:1;min-width:0;border:1px solid #cad5ef;border-radius:6px;padding:5px 8px;font-size:11px;outline:none}
+.field-edit input:focus{border-color:#7f97f8}
+.field-edit button{border:1px solid #cad5ef;background:#f7f9ff;color:#4266ef;border-radius:6px;padding:5px 9px;font-size:10px}
+.field-edit button[type=submit]{background:#4266ef;color:#fff}
+.field-ai{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:9.5px;color:#4b5563;padding:5px 7px;border-radius:6px;background:#f3f4f6}
+.field-ai span{font-weight:600}
+.field-ai b{font-weight:500;color:#111827}
+.field-ai i{font-style:normal;color:#6b7280}
+.field-ai.agrees{background:#ecfdf3}.field-ai.agrees span{color:#067647}
+.field-ai.disagrees{background:#fef3f2}.field-ai.disagrees span{color:#b42318}
+.review-kind.ai_corrected{background:#fff4e5;color:#b54708}

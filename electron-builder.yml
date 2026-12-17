@@ -5,6 +5,7 @@ directories:
 files:
   - dist/**/*
   - electron-main.cjs
+  - preload.cjs
 win:
   target:
     - target: nsis

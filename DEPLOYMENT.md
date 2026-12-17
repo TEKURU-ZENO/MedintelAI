@@ -16,7 +16,39 @@ cmd /c setup-windows.cmd
 cmd /c run-medintel.cmd
 ```
 
-The launcher runs the desktop API on `127.0.0.1:8000` and opens the Electron UI. Check `http://127.0.0.1:8000/health` for service status and `/openapi.json` for the active API schema.
+The desktop app starts its own private OCR engine and opens the Electron UI. It stops the engine when the
+window closes. See "Desktop engine and access" below.
+
+## Desktop engine and access
+
+On every launch the app does the following:
+
+- It picks a free port on `127.0.0.1` and generates a random 256-bit access token. The engine never listens on
+  another network interface.
+- It starts the API with `MEDINTEL_API_TOKEN`, `CORS_ORIGINS=app://medintel` and `MEDINTEL_DATA_DIR`. The data
+  folder is under the app's user-data folder, not the shared temp folder.
+- It waits for `GET /health/ready`, which reports whether the printed and handwriting models actually loaded and
+  whether the GPU is in use. It shows the elapsed time and the current loading step meanwhile.
+- It gives the studio page the engine address and token through a restricted preload bridge (`preload.cjs`).
+  Only pages served from `app://medintel/` receive them.
+- It serves the page with a Content-Security-Policy that allows connections only to that engine.
+- If the engine crashes, the window offers a restart. Settings → API configuration also has
+  **Restart OCR engine**.
+- On quit, it ends the engine's whole process tree (`taskkill /T` on Windows).
+
+With `MEDINTEL_API_TOKEN` set, the API checks every request:
+
+- Calls without the `X-MedIntel-Token` header get 401.
+- A Host other than loopback gets 403, which blocks DNS rebinding.
+- An `Origin` outside `CORS_ORIGINS` gets 403.
+- `GET /health`, `GET /health/ready`, share downloads (`GET /shares/{token}`) and CORS preflights are exempt.
+
+Without `MEDINTEL_API_TOKEN`, the API behaves as before. An HIS that hosts the engine itself can set its own
+token and send it in the header.
+
+To point the desktop app at an engine started elsewhere (development, or an HIS-hosted engine), set
+`MEDINTEL_API_URL` (and `MEDINTEL_API_TOKEN` if that engine needs one). Check status with `GET /health/ready`.
+The active API schema is at `/openapi.json`, which needs the token when one is set.
 
 ## Model configuration
 
@@ -28,7 +60,8 @@ The fine-tuned checkpoint is used only when files are present and the Transforme
 ## Troubleshooting
 
 - Backend startup failures: run the command from `backend/` so `app.main:app` resolves correctly; check the installed dependencies and model download/cache.
-- Port conflict: stop the process already listening on port 8000 before launching.
+- Engine did not start: the window names the log file (`backend.log` in the app's user-data folder). Use **Restart
+  the OCR engine** after fixing the cause.
 - Missing model: verify local cache/network access or set `TROCR_MODEL_NAME` to a valid local model directory.
 - Linux OpenCV runtime errors: install the platform's OpenGL and GLib runtime libraries.
 

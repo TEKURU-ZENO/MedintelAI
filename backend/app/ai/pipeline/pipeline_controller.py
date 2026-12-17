@@ -14,6 +14,21 @@ from app.schemas.document import CropRegion
 
 logger = get_logger(__name__)
 
+
+def blocks_text(blocks: List[Dict[str, Any]], page_count: int = 1) -> str:
+    """The page text rebuilt from blocks the way reading-order reconstruction writes it (after text corrections)."""
+    pages: Dict[int, Dict[int, List[str]]] = {}
+    for b in sorted(blocks, key=lambda b: (b.get('page', 1), b.get('reading_order', 0))):
+        if b.get('text'):
+            row = b.get('line_number', b.get('reading_order', 0))
+            pages.setdefault(b.get('page', 1), {}).setdefault(row, []).append(b['text'].strip())
+    out = []
+    for num, rows in pages.items():
+        text = "\n".join("  ".join(parts) for parts in rows.values()).strip()
+        if text:
+            out.append(f"--- Page {num} ---\n{text}" if page_count > 1 else text)
+    return "\n\n".join(out)
+
 class PipelineController:
     """
     General-Purpose Medical Document Pipeline Controller.
@@ -27,8 +42,11 @@ class PipelineController:
         self.ocr_engine = MedIntelOCREngine()
         self.document_processor = DocumentProcessingService()
         self.crop_service = CropService()
-        self.output_dir = os.path.join(tempfile.gettempdir(), "medintel_json")
-        self.txt_output_dir = os.path.join(tempfile.gettempdir(), "medintel_txt")
+        # The desktop app points MEDINTEL_DATA_DIR at its per-user data folder, so results are not left in
+        # the shared temp folder; without it the previous temp locations are kept
+        data_dir = os.getenv("MEDINTEL_DATA_DIR") or tempfile.gettempdir()
+        self.output_dir = os.path.join(data_dir, "medintel_json")
+        self.txt_output_dir = os.path.join(data_dir, "medintel_txt")
 
     def process_document(
         self,
@@ -139,6 +157,28 @@ class PipelineController:
         ai_suggestions = self.ocr_engine.suggest_words(all_blocks, reading_images)
         if ai_suggestions:
             final_result['review_summary']['ai_suggestions'] = ai_suggestions
+        ai_corrected = getattr(self.ocr_engine, 'ai_corrected', 0)
+        if ai_corrected:
+            # Jumbled words the local AI corrected (HTR_AI_CORRECT=1): the text and facts follow the corrected
+            # lines; each change stays flagged "is this correct?" with the original word one click away
+            final_result['review_summary']['ai_corrected'] = ai_corrected
+            final_result['raw_text'] = combined_raw_text = blocks_text(all_blocks, document.metadata.page_count)
+            final_result['structured'] = self.ocr_engine.extract_structured(all_blocks)
+        # Field-level evidence (raw / suggested / confirmed values, source box, review reasons) and the page
+        # verdict that keeps OCR confidence, failed field checks and unread lines apart
+        try:
+            from app.ai.ocr.field_evidence import EvidenceBuilder, document_reliability
+            final_result['fields'] = EvidenceBuilder().build(all_blocks, final_result['structured'],
+                                                             second_read=self._second_reader(reading_images))
+            # Local AI check (HTR_FIELD_CHECK=1): a vision-language model ranks each critical field's candidates
+            field_check = self.ocr_engine.check_fields(final_result['fields'], reading_images)
+            if field_check:
+                final_result['review_summary']['ai_field_check'] = field_check
+            final_result['reliability'] = document_reliability(all_blocks, final_result['fields'], unread_lines,
+                                                               final_result['review_summary'])
+        except Exception as e:
+            logger.warning(f"Field evidence failed: {e}")
+            final_result['fields'], final_result['reliability'] = [], None
         formatted = self.ocr_engine.format_document(all_blocks, final_result['structured'])
         final_result['formatted_text'] = formatted or combined_raw_text
         final_result['sections'] = self.ocr_engine.format_sections(all_blocks, final_result['structured'])
@@ -171,6 +211,32 @@ class PipelineController:
             logger.warning(f"Could not persist .txt file ({e}), continuing in-memory.")
 
         return final_result
+
+    def _second_reader(self, reading_images: Dict[int, np.ndarray]):
+        """
+        Reads one line with the handwriting recogniser, for critical fields that only the printed reader saw:
+        a confident misread digit ("70 mg" for "10 mg") gets a second opinion. None without the model.
+        """
+        engine = self.ocr_engine
+        if getattr(engine, '_trocr_model', None) is None:
+            return None
+
+        def read(block):
+            if 'trocr' in str(block.get('text_provenance') or '') or block.get('readings'):
+                return None  # already read by both, or by the handwriting reader itself
+            image = reading_images.get(block.get('page', 1))
+            if image is None or not block.get('bbox'):
+                return None
+            x0, y0, x1, y1 = (int(round(v)) for v in block['bbox'][:4])
+            pad = int(0.1 * max(1, y1 - y0))
+            h, w = image.shape[:2]
+            crop = image[max(0, y0 - pad):min(h, y1 + pad), max(0, x0 - pad):min(w, x1 + pad)]
+            if crop.size == 0:
+                return None
+            with engine._gpu_pass:
+                text, _conf = engine._trocr_recognize(crop)
+            return text or None
+        return read
 
     def process_image(self, image_path: str, output_path: str = None) -> Dict[str, Any]:
         """Backward-compatible alias for process_document."""

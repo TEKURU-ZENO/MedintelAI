@@ -11,6 +11,13 @@ was read, and it does not swap a known word for an unknown one. Proposals join b
 
 Each carries `evidence` (views_agree, in_dictionary, matches_other_reader, ink, confidence), the line's `bbox`,
 `normalized_bbox` and `page` so the reviewer can look at the writing, and `confirm: true` for medicines and numbers.
+
+Correct-then-flag mode (`correct=True`, HTR_AI_CORRECT=1): a jumbled word (one that is not a known word, or that
+the review already flagged) is replaced in the text by the model's reading, and gets a flag of kind
+"ai_corrected" asking "is this correct?" with the original word as the one-click way back. The change is also
+recorded in block["corrections"] (by "ai"), so field evidence shows the as-read value and routes the field to a
+person. Numbers (doses, ages, dates) are never corrected, nor is any word the handwriting model prefers as
+read; those proposals stay suggestions.
 The model runs on this machine only.
 """
 import difflib
@@ -63,12 +70,14 @@ def word_pairs(text: str, other: str) -> List[Tuple[Dict[str, Any], str]]:
 class AIWordReviewer:
     def __init__(self, reader, is_known: Callable[[str], bool], drugs: Sequence[str] = (),
                  ink_score: Optional[Callable[[np.ndarray, List[str]], List[float]]] = None,
-                 params: Optional[Dict[str, float]] = None):
+                 params: Optional[Dict[str, float]] = None, correct: bool = False):
         self.reader = reader
         self.is_known = is_known
         self.drugs = {d.lower() for d in drugs}
         self.ink_score = ink_score
         self.params = {**DEFAULT_PARAMS, **(params or {})}
+        self.correct = correct
+        self.corrected = 0  # words corrected in the last review() call
 
     def needs_check(self, block: Dict[str, Any]) -> bool:
         if not block.get("text") or block.get("role") == "signature" or not block.get("bbox"):
@@ -164,8 +173,65 @@ class AIWordReviewer:
             block.pop("review", None)
         return len(found)
 
+    def correctable(self, block: Dict[str, Any], p: Dict[str, Any]) -> bool:
+        """A proposal the text may take: the word is jumbled and nothing speaks against the model's reading."""
+        e = p["evidence"]
+        if e["ink"] == "against":
+            return False
+        mine = (p["word"] or "").strip(".,;:()[]").lower()
+        if re.search(r"\d", mine + p["suggestion"]):
+            return False  # a dose, age or date is never changed automatically; the AI's reading stays a suggestion
+        flagged = any(f.get("start") == p["start"] and f.get("kind") != "ai" for f in block.get("review") or [])
+        jumbled = not (mine.isalpha() and self.is_known(mine))
+        return flagged or jumbled
+
+    @staticmethod
+    def _correct_reason(original: str, p: Dict[str, Any]) -> str:
+        e = p["evidence"]
+        why = ["two looks at the line agree"]
+        if e["matches_other_reader"]:
+            why.append("one OCR reader agrees")
+        if e["in_dictionary"]:
+            why.append("a known word")
+        return f'Local AI corrected "{original}" to "{p["suggestion"]}" ({", ".join(why)}). Is this correct?'
+
+    @staticmethod
+    def apply_corrections(block: Dict[str, Any], found: Sequence[Dict[str, Any]],
+                          reason: Callable[[str, Dict], str]) -> int:
+        """Puts the model's words into the line text, right to left, and flags each one for a person to confirm."""
+        if not found:
+            return 0
+        text = block["text"]
+        block.setdefault("raw_text", text)
+        flags = block.setdefault("review", [])
+        corrections = block.setdefault("corrections", [])
+        for p in sorted(found, key=lambda p: -p["start"]):
+            start, end, new = p["start"], p["end"], p["suggestion"]
+            original = text[start:end]
+            text = text[:start] + new + text[end:]
+            delta = len(new) - (end - start)
+            old = next((f for f in flags if f["start"] == start), None)
+            others = [s for s in (old or {}).get("suggestions", []) if s.lower() not in (new.lower(), original.lower())]
+            if old is not None:
+                flags.remove(old)
+            for f in flags:
+                if f["start"] >= end:
+                    f["start"] += delta
+                    f["end"] += delta
+            flags.append({"word": new, "start": start, "end": start + len(new), "kind": "ai_corrected",
+                          "original": original, "suggestions": [original] + others, "reason": reason(original, p),
+                          "evidence": p["evidence"], "confirm": True, "bbox": block.get("bbox"),
+                          "normalized_bbox": block.get("normalized_bbox"), "page": block.get("page", 1),
+                          "ai_suggestion": new})
+            corrections.append({"from": original, "to": new, "by": "ai"})
+        block["text"] = text
+        block["needs_review"] = True
+        flags.sort(key=lambda f: f["start"])
+        return len(found)
+
     def review(self, blocks: List[Dict[str, Any]], crop_for: Callable[[Dict[str, Any]], Optional[np.ndarray]]) -> int:
-        """Adds proposals to the blocks and returns how many were made."""
+        """Adds proposals to the blocks (or, in correct mode, corrects jumbled words) and returns how many."""
+        self.corrected = 0
         lines = sorted((b for b in blocks if self.needs_check(b)), key=lambda b: float(b.get("confidence") or 0.0))
         lines = lines[: int(self.params["max_lines"])]
         order = sorted(blocks, key=lambda b: (b.get("page", 1), b.get("reading_order", 0)))
@@ -184,7 +250,9 @@ class AIWordReviewer:
             prompts += [prompt, prompt]
         if not todo:
             return 0
-        reads = self.reader.read(crops, prompts=prompts, batch_size=4)
+        # A quantised (large) model reads one crop at a time to stay inside an 8 GB GPU next to the OCR models
+        quantised = getattr(self.reader, "quantization", "none") not in (None, "none")
+        reads = self.reader.read(crops, prompts=prompts, batch_size=1 if quantised else 4)
         total = 0
         for k, (b, crop) in enumerate(todo):
             found = self.proposals(b, reads[2 * k: 2 * k + 2])
@@ -194,5 +262,8 @@ class AIWordReviewer:
                 self._check_ink(b, crop, found)
             except Exception:
                 pass  # the check is extra evidence; the proposal stands without it
-            total += self.apply(b, found, self._reason)
+            fix = [p for p in found if self.correctable(b, p)] if self.correct else []
+            total += self.apply(b, [p for p in found if p not in fix], self._reason)
+            total += self.apply_corrections(b, fix, self._correct_reason)
+            self.corrected += len(fix)
         return total

@@ -23,6 +23,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Added last, so it runs first: with MEDINTEL_API_TOKEN set (the desktop app sets one per launch) only callers
+# holding the token, on the loopback address, from an allowed origin reach the engine. Unset, nothing changes.
+from app.core.local_access import LocalAccessMiddleware
+app.add_middleware(LocalAccessMiddleware,
+                   allowed_origins=[origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()])
 
 # Mount temporary directory safely for read-only serverless environments
 temp_dir = os.path.join(tempfile.gettempdir(), "medintel_temp")
@@ -37,6 +42,22 @@ async def health_check():
     """Returns 200 OK if OCR Document Reading System server is running."""
     logger.info("Health check endpoint pinged")
     return {"status": "ok", "system": "OCR Document Reading System", "version": "1.0.0"}
+
+@app.get("/health/ready", tags=["System"])
+async def readiness():
+    """Which recognisers actually loaded (not just that Python started): the desktop app shows this at start-up."""
+    try:
+        from app.api.ocr import ocr_service
+        engine = ocr_service.controller.ocr_engine
+        models = {
+            "printed_ocr": getattr(engine, "_rapid_ocr", None) is not None,
+            "handwriting_ocr": getattr(engine, "_trocr_model", None) is not None,
+            "gpu": bool(getattr(engine, "use_gpu", False)),
+        }
+    except Exception as e:  # the OCR router failed to import: report it instead of a bare 500
+        logger.warning(f"Readiness check failed: {e}")
+        return {"ready": False, "models": {}, "detail": "The OCR engine failed to load; see the backend log."}
+    return {"ready": models["printed_ocr"], "models": models}
 
 from app.api.ocr import router as ocr_router
 app.include_router(ocr_router, prefix="/ocr", tags=["OCR Document Reading System"])

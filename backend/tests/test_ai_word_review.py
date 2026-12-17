@@ -110,3 +110,35 @@ def test_scattered_handwriting_is_not_joined_but_table_rows_and_print_are():
     assert rows([block("JEJUNUM", 0, 100, 130), block("BREAST FEEDING", 300, 108, 138)]) == ["JEJUNUM", "BREAST FEEDING"]
     assert rows([block("Cancer", 0, 100, 130), block("45", 300, 100, 130)]) == ["Cancer  45"]
     assert rows([block("Name", 0, 100, 130, "printed"), block("Date", 300, 108, 138, "printed")]) == ["Name  Date"]
+
+
+def test_correct_mode_fixes_a_jumbled_word_and_asks_is_this_correct():
+    b = _block("Cousuleacy approved for the office",
+               review=[{"word": "office", "start": 28, "end": 34, "kind": "spelling", "suggestions": [], "reason": "x"}])
+    n, flags = _run(b, [("Consultancy approved for the office", 0.9)], correct=True)
+    assert n == 1 and b["text"] == "Consultancy approved for the office"
+    fix = next(f for f in flags if f["kind"] == "ai_corrected")
+    assert (fix["word"], fix["original"], fix["suggestions"][0]) == ("Consultancy", "Cousuleacy", ["Cousuleacy"][0])
+    assert b["text"][fix["start"]:fix["end"]] == "Consultancy" and fix["confirm"]
+    assert "Is this correct?" in fix["reason"]
+    later = next(f for f in flags if f["word"] == "office")  # offsets after the change move with it
+    assert b["text"][later["start"]:later["end"]] == "office"
+    assert b["raw_text"] == "Cousuleacy approved for the office" and b["needs_review"]
+    assert b["corrections"] == [{"from": "Cousuleacy", "to": "Consultancy", "by": "ai"}]
+
+
+def test_correct_mode_leaves_known_words_numbers_and_ink_disagreement_as_suggestions():
+    b = _block("Paracetamal 500 for 5 days", readings={"trocr": "Paracetamal 500 for 5 days"})
+    _, flags = _run(b, [("Paracetamol 650 for 5 days", 0.9)], correct=True)
+    assert b["text"] == "Paracetamol 500 for 5 days"  # the jumbled drug name is fixed, the dose is not
+    assert [f["kind"] for f in flags] == ["ai_corrected", "ai"] and flags[1]["suggestions"] == ["650"]
+    scores = {"Cousuleacy approved": -5.0, "Consultancy approved": -9.0}
+    b = _block()
+    _run(b, [("Consultancy approved", 0.9)], ink_score=lambda _c, ts: [scores[t] for t in ts], correct=True)
+    assert b["text"] == "Cousuleacy approved"
+
+
+def test_correct_mode_never_changes_a_number_even_when_the_other_reader_agrees():
+    b = _block("Tab Paracetamol 560 mg", readings={"ppocr": "Tab Paracetamol 500 mg"})
+    _, flags = _run(b, [("Tab Paracetamol 500 mg", 0.9)], correct=True)
+    assert b["text"] == "Tab Paracetamol 560 mg" and flags[0]["kind"] == "ai" and flags[0]["suggestions"] == ["500"]

@@ -13,6 +13,29 @@ class OCRBlock(BaseModel):
     bbox: List[int]
 
 
+class ExtractedField(BaseModel):
+    """One extracted fact and its evidence. The engine never fills confirmed_value; a reviewer does."""
+    model_config = ConfigDict(extra="allow")
+    id: str
+    category: str
+    field_name: str
+    critical: bool = False
+    raw_value: str
+    normalized_value: Optional[str] = None
+    confirmed_value: Optional[str] = None
+    value: str
+    source_page: Optional[int] = None
+    source_bbox: Optional[List[int]] = None
+    normalized_bbox: Optional[List[float]] = None
+    source_blocks: List[Any] = Field(default_factory=list)
+    source_text: Optional[str] = None
+    engine: Optional[str] = None
+    recognition_confidence: float = Field(ge=0, le=1)
+    alternatives: List[str] = Field(default_factory=list)
+    review_reasons: List[str] = Field(default_factory=list)
+    verification_status: str = "unverified"
+
+
 class OCRResponse(BaseModel):
     """OCR payload with the legacy document layout fields kept for the studio UI."""
     success: bool = True
@@ -35,6 +58,11 @@ class OCRResponse(BaseModel):
     unread_lines: Optional[List[Dict[str, Any]]] = None
     # Clinical pages in the hospital template's section order: {template, letterhead, sections: [{key, title, lines}]}
     sections: Optional[Dict[str, Any]] = None
+    # Field-level evidence: one entry per extracted fact with raw_value / normalized_value / confirmed_value,
+    # source page + box + blocks, engine, recognition confidence and verification_status (see ExtractedField)
+    fields: List["ExtractedField"] = Field(default_factory=list)
+    # Page verdict: OCR confidence, critical fields to review and unread lines reported separately
+    reliability: Optional[Dict[str, Any]] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     region_bbox: Optional[List[int]] = None
     document_metadata: Optional[DocumentMetadata] = None

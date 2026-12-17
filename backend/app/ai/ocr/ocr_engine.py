@@ -255,6 +255,9 @@ class MedIntelOCREngine:
         self._reviewer = None
         self._vlm = None
         self._ai_reviewer = None
+        self._shared_reader = None
+        self.ai_corrected = 0
+        self._field_ranker = None
         self._gpu_pass = threading.Lock()  # one AI review at a time on the GPU
         self._vlm_cfg = None
         self._paddle_ocr = None
@@ -844,27 +847,99 @@ class MedIntelOCREngine:
             return {"flagged_words": 0, "lines_to_check": 0}
 
     def _ai_word_reviewer(self):
-        """Local AI word suggestions (HTR_AI_SUGGESTIONS=1, GPU only); they are flags, the text is never changed."""
+        """
+        Local AI word suggestions (HTR_AI_SUGGESTIONS=1, GPU only). They are flags; with HTR_AI_CORRECT=1 jumbled
+        words are corrected in the text and flagged "is this correct?". Never triggers a model download.
+        """
         if self._ai_reviewer is None:
             self._ai_reviewer = False
             if os.getenv("HTR_AI_SUGGESTIONS", "0") == "1" and self.use_gpu:
+                from app.ai.ocr.vlm_reader import cached_model
+                if not os.getenv("HTR_VLM_MODEL") and cached_model() is None:
+                    logger.info("AI word suggestions skipped: no local Qwen3-VL model downloaded")
+                    return None
                 try:
                     from app.ai.ocr.ai_word_review import AIWordReviewer
-                    from app.ai.ocr.vlm_reader import VLMLineReader
                     vocab = self._vocabularies()
                     known = self._reviewer._is_known if self._reviewer else (lambda _w: False)
                     def ink(crop, texts):
                         return self._htr.score_texts(crop, texts)
-                    self._ai_reviewer = AIWordReviewer(VLMLineReader(device="cuda"), known, vocab.get("terms", []),
-                                                       ink_score=ink if self._htr is not None else None)
+                    reader = self._local_vlm()
+                    if reader is None:
+                        raise RuntimeError("no local vision-language model")
+                    self._ai_reviewer = AIWordReviewer(reader, known, vocab.get("terms", []),
+                                                       ink_score=ink if self._htr is not None else None,
+                                                       correct=os.getenv("HTR_AI_CORRECT", "0") == "1")
                     logger.info(f"AI word suggestions enabled ({self._ai_reviewer.reader.model_id})")
                 except Exception as e:
                     logger.warning(f"AI word suggestions unavailable: {e}")
                     self._ai_reviewer = False
         return self._ai_reviewer or None
 
+    def _local_vlm(self):
+        """
+        One local vision-language model for AI word suggestions and the field check, loaded once: the largest
+        Qwen3-VL already downloaded (HTR_VLM_MODEL overrides), 4-bit on the GPU when it is over 3B.
+        """
+        if self._shared_reader is None:
+            self._shared_reader = False
+            if self.use_gpu:
+                try:
+                    from app.ai.ocr.vlm_reader import VLMLineReader
+                    self._shared_reader = VLMLineReader(device="cuda")
+                    logger.info(f"Local vision-language model loaded ({self._shared_reader.model_id}, "
+                                f"{self._shared_reader.quantization})")
+                except Exception as e:
+                    logger.warning(f"Local vision-language model unavailable: {e}")
+        return self._shared_reader or None
+
+    def _field_checker(self):
+        """
+        Local AI check of critical fields (HTR_FIELD_CHECK=1, GPU only): ranks candidates, never edits values.
+        Never triggers a download: without HTR_VLM_MODEL it runs only if a Qwen3-VL model is already cached.
+        """
+        if self._field_ranker is None:
+            self._field_ranker = False
+            if os.getenv("HTR_FIELD_CHECK", "0") == "1" and self.use_gpu:
+                from app.ai.ocr.vlm_reader import cached_model
+                if not os.getenv("HTR_VLM_MODEL") and cached_model() is None:
+                    logger.info("AI field check skipped: no local Qwen3-VL model downloaded")
+                    return None
+                reader = self._local_vlm()
+                if reader is not None:
+                    from app.ai.ocr.field_ranker import FieldRanker
+                    params = {}
+                    cfg_path = os.path.join(self._model_dir or "", "field_check.json")
+                    if os.path.exists(cfg_path):
+                        with open(cfg_path, "r", encoding="utf-8") as f:
+                            params = json.load(f).get("params", {})
+                    self._field_ranker = FieldRanker(reader, params,
+                                                     correct=os.getenv("HTR_AI_CORRECT", "0") == "1")
+                    logger.info(f"AI field check enabled ({reader.model_id})")
+        return self._field_ranker or None
+
+    def check_fields(self, fields: List[Dict[str, Any]], page_images: Dict[int, np.ndarray]) -> Optional[Dict[str, int]]:
+        """Runs the local AI field check on critical fields; returns counts by verdict (None when disabled)."""
+        ranker = self._field_checker()
+        if ranker is None or not fields:
+            return None
+        from app.ai.ocr.field_ranker import line_crop
+
+        def crop_for(f):
+            return line_crop(page_images.get(f.get('source_page') or 1), f.get('source_bbox'))
+        try:
+            with self._gpu_pass:
+                return ranker.check(fields, crop_for)
+        except Exception as e:
+            logger.warning(f"AI field check failed: {e}")
+            return None
+
     def suggest_words(self, blocks: List[Dict[str, Any]], page_images: Dict[int, np.ndarray]) -> int:
-        """Adds local AI word proposals to `block.review`; returns how many (0 when disabled)."""
+        """
+        Adds local AI word proposals to `block.review`; returns how many (0 when disabled). With HTR_AI_CORRECT=1
+        jumbled words are corrected in the text and flagged; `self.ai_corrected` says how many.
+        """
+        self.ai_corrected = 0
         reviewer = self._ai_word_reviewer()
         if reviewer is None:
             return 0
@@ -878,7 +953,9 @@ class MedIntelOCREngine:
             return image[max(0, y0 - pad):min(h, y1 + pad), max(0, x0 - pad):min(w, x1 + pad)]
         try:
             with self._gpu_pass:
-                return reviewer.review(blocks, crop_for)
+                made = reviewer.review(blocks, crop_for)
+            self.ai_corrected = reviewer.corrected
+            return made
         except Exception as e:
             logger.warning(f"AI word suggestions failed: {e}")
             return 0
