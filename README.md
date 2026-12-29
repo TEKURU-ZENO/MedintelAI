@@ -1,56 +1,75 @@
-# MedIntelAI OCR Studio
+# MedIntel AI OCR Studio
 
-MedIntelAI OCR Studio is an Electron desktop application backed by a local FastAPI OCR service. The desktop runtime uses RapidOCR for printed text and TrOCR for handwriting, followed by medical vocabulary post-processing and structured results. Training and evaluation scripts are maintained separately under `scripts/`; the desktop uses fine-tuned TrOCR weights only when a valid checkpoint is present.
+MedIntel reads medical documents (prescriptions, lab reports, notes, forms, printed or handwritten) and returns
+the text, the clinical facts in it, and what a person should check before trusting them. It runs on the
+hospital's own computer: a local FastAPI OCR engine that an HIS can call, and an Electron desktop studio for
+upload, review and correction.
 
-## Requirements
+## What it does
 
-- Windows 10/11 (the supplied launch scripts are Windows command files)
-- Python 3.10–3.12, 64-bit; Python 3.11 is recommended
-- Node.js 20+ and npm
-- Runtime dependencies from `backend/requirements-original.txt` and `backend/requirements.txt`
-- TrOCR weights: the base model is downloaded from Hugging Face on first use unless cached. Fine-tuned medical weights are not included in Git.
+- **Reads print and handwriting.** PP-OCRv6 (RapidOCR) finds the lines and reads print. A fine-tuned TrOCR model
+  reads handwriting, and a fitted rule keeps the better of the two readings.
+- **Lays the page out for a clinician.** Patient line, numbered medicines, lab rows and sections in a fixed
+  order, using the hospital's own template if it has one. The text as read is always kept.
+- **Extracts fields with evidence.** Each drug, strength, frequency, lab value and patient detail comes with its
+  place on the page, its confidence and the reasons it needs checking.
+- **Checks itself with a local AI model** (optional, NVIDIA GPU). Jumbled words are corrected, then flagged
+  "Is this correct?" with one-click undo. Doses, ages and dates are never changed automatically.
+- **Keeps patient data on the machine.** No page is sent to an outside service.
 
-## Setup and run
+Measured accuracy is in [docs/BENCHMARK.md](docs/BENCHMARK.md). Extracted text is an aid, not a verified record:
+a person must confirm critical fields.
 
-From PowerShell at the repository root:
+## Quick start (Windows)
+
+You need Windows 10/11, Python 3.11 (64-bit), Node.js 20 or newer, and Git LFS for the model weights.
+
+```powershell
+git lfs pull
+```
 
 ```powershell
 cmd /c setup-windows.cmd
+```
+
+```powershell
 cmd /c run-medintel.cmd
 ```
 
-The setup script creates the local Python environment, installs the repository's declared OCR dependencies, and installs Node packages with `npm ci` from the tracked lockfile. `run-medintel.cmd` starts the primary backend from `backend/` using `app.main:app` and launches the Electron desktop application. The API is served on `http://127.0.0.1:8000`; health and OpenAPI are available at `/health` and `/openapi.json`.
-
-For manual backend startup, activate the environment created by `setup-windows.cmd`, then run from the `backend` directory:
-
-```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-## TrOCR checkpoint selection
-
-The training script writes to `app/ai/models/trocr_medical_finetuned`. The desktop backend checks that path first, then its legacy backend-local checkpoint directory. Set `TROCR_FINETUNED_MODEL_PATH` to select another checkpoint directory. It must contain a Transformers-compatible processor and model. `TROCR_MODEL_NAME` selects the base model (default `microsoft/trocr-base-handwritten`); if unavailable, the existing `microsoft/trocr-small-handwritten` fallback is attempted. Without a successfully loaded checkpoint, the application uses the base model. Training dependencies include PyTorch and Transformers as listed in `backend/requirements-original.txt`.
-
-## Development checks
-
-```powershell
-Push-Location backend
-python -m pytest tests
-Pop-Location
-npm run build
-```
-
-The backend test suite does not establish clinical OCR accuracy. Validate OCR quality with representative, consented documents and labeled ground truth before relying on extracted text.
+The first command fetches the OCR weights, the second installs everything, and the third opens the studio, which
+starts and stops its own OCR engine. GPU setup, the local AI model and backend-only development are in
+[setup.md](setup.md).
 
 ## Project map
 
-- `src/`, `electron-main.cjs` — desktop UI and Electron shell
-- `backend/` — primary desktop FastAPI API, document pipeline, preprocessing, and OCR engines
-- `app/` — retained root AI/OCR modules and checkpoint output location used by training/evaluation resources
-- `scripts/` — model training and evaluation utilities
-- `docs/` — architecture, setup, and verification notes
+| Path | What it is |
+| :--- | :--- |
+| `src/`, `index.html` | Studio user interface (React, built with Vite) |
+| `electron-main.cjs`, `preload.cjs` | Desktop shell: starts the engine, hands its address and token to the studio |
+| `backend/` | The OCR engine and API the desktop app and an HIS use, with its tests and evaluation scripts |
+| `app/ai/` | Copy of the OCR modules used by the training scripts, and the model weights in `app/ai/models/` |
+| `scripts/` | Model training, fitting and benchmark scripts |
+| `datasets/` | Dataset loaders, sample documents and the hand-checked gold pages |
+| `config/` | Settings for `run_pipeline.py` (command-line OCR) |
+| `design/` | Product requirements and the desktop mockup |
+| `docs/` | The documents below |
 
-Website frontend and its web deployment configuration have been removed from this desktop-focused branch. Installer packaging, SDK distribution, and HIS integration are outside the current scope.
+## Documentation
+
+| Document | Read it for |
+| :--- | :--- |
+| [setup.md](setup.md) | Installing, running and testing |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | How the desktop engine runs, settings, troubleshooting |
+| [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) | Calling the engine from an HIS, and building the installer |
+| [SECURITY.md](SECURITY.md) | Access control and where data is stored |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How a page moves through the system |
+| [docs/AIML_CODE_MAP.md](docs/AIML_CODE_MAP.md) | Which file does what in the OCR and AI code |
+| [docs/FIELD_EVIDENCE.md](docs/FIELD_EVIDENCE.md) | Field evidence, review routing and the local AI check |
+| [docs/HTR_TRAINING.md](docs/HTR_TRAINING.md) | Handwriting model training, tuning and every OCR setting |
+| [docs/BENCHMARK.md](docs/BENCHMARK.md) | Accuracy on the gold pages |
+| [docs/PRD.md](docs/PRD.md) | Product requirements and their status |
+| [docs/PHASES.md](docs/PHASES.md) | Development history |
+| [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md), [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Demo walkthrough and test plan |
 
 ## License
 

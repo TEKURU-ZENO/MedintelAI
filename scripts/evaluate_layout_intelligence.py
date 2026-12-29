@@ -21,7 +21,7 @@ from app.ai.layout.layout_intelligence import (
     CheckboxDetector,
     LayoutIntelligenceEngine
 )
-from app.ai.ocr.ocr_engine import OCRDocumentReadingEngine
+from app.ai.ocr.ocr_engine import MedIntelOCREngine
 from app.ai.pipeline.pipeline_controller import PipelineController
 
 
@@ -31,7 +31,7 @@ def evaluate_layout_intelligence():
     print("=" * 88)
 
     layout_engine = LayoutIntelligenceEngine()
-    ocr_engine = OCRDocumentReadingEngine()
+    ocr_engine = MedIntelOCREngine()
     controller = PipelineController()
 
     manifest_path = root_dir / "datasets" / "medical_dataset" / "metadata.json"
@@ -118,7 +118,7 @@ def evaluate_layout_intelligence():
     doc_metrics = []
 
     for s in samples:
-        img_path = s["image_path"]
+        img_path = str(root_dir / s["image_path"])
         if not os.path.exists(img_path):
             continue
         img = cv2.imread(img_path)
@@ -155,9 +155,9 @@ def evaluate_layout_intelligence():
     # 7. Evaluate Multi-Page Document Pipeline Handling
     print("\n[7/7] Testing Multi-Page Document Pipeline Handling...")
     multi_page_input = [
-        samples[0]["image_path"],
-        samples[1]["image_path"],
-        samples[2]["image_path"]
+        str(root_dir / samples[0]["image_path"]),
+        str(root_dir / samples[1]["image_path"]),
+        str(root_dir / samples[2]["image_path"])
     ]
     # Process simulated multi-page document using list of image paths
     mp_result = controller.process_document(multi_page_input, doc_name="multi_page_clinical_record.pdf")

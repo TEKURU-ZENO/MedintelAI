@@ -2,9 +2,6 @@ node_modules
 venv
 .git
 __pycache__
-frontend/node_modules
-frontend/dist
-audio
 uploads
 thumbnails
 datasets

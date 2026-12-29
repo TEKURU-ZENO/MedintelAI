@@ -148,8 +148,8 @@ async def get_benchmark_report():
                 with open(path, "r", encoding="utf-8") as handle:
                     data = json.load(handle)
                 metrics = data.get("metrics", {}) if isinstance(data, dict) else {}
-                return {"status": "success", "system": data.get("system", "OCR Document Reading System Engine"), "metrics": metrics}
+                return {"status": "success", "system": data.get("system", "MedIntel AI OCR Studio Engine"), "metrics": metrics}
             except (OSError, json.JSONDecodeError, AttributeError):
                 logger.exception("Could not load OCR benchmark report")
                 raise HTTPException(500, "Stored benchmark report is unreadable.")
-    return {"status": "unavailable", "system": "OCR Document Reading System Engine", "metrics": {}}
+    return {"status": "unavailable", "system": "MedIntel AI OCR Studio Engine", "metrics": {}}

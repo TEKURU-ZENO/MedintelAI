@@ -313,9 +313,9 @@ class ReadingOrderRebuilder:
         return sorted_blocks, raw_text
 
 
-class OCRDocumentReadingEngine:
+class MedIntelOCREngine:
     """
-    OCR Document Reading System Hybrid Engine:
+    MedIntel hybrid OCR engine:
     - RapidOCR (ONNX) for detection & printed text recognition
     - TrOCR (VisionEncoderDecoder) for handwritten text recognition
     - Spatial line grouping & line-level crop recognition
@@ -1006,4 +1006,3 @@ class OCRDocumentReadingEngine:
         else:
             return 'REVIEW_REQUIRED'
 # Backwards-compatible alias
-MedIntelOCREngine = OCRDocumentReadingEngine

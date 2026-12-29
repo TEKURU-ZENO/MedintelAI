@@ -1,41 +1,55 @@
-# MedIntelAI desktop architecture
+# MedIntel architecture
 
 ## Runtime path
 
 ```text
 Electron shell (electron-main.cjs)
-  └─ Vite-built React UI (src/main.jsx)
-      └─ local HTTP requests to FastAPI
+  ├─ starts the OCR engine on a free loopback port with a one-time token
+  └─ opens the studio (src/main.jsx), served from app://medintel
+      └─ HTTP requests carrying the token
           └─ backend/app/main.py
-              └─ backend/app/api/ocr.py
-                  └─ backend/app/services/ocr_service.py
-                      └─ backend/app/ai/pipeline/pipeline_controller.py
-                          ├─ document and PDF processing
-                          ├─ preprocessing pipeline
-                          └─ backend/app/ai/ocr/ocr_engine.py
-                              ├─ RapidOCR / ONNX for printed text
-                              └─ TrOCR / Transformers for handwriting
+              ├─ core/local_access.py       token, Host and Origin checks
+              ├─ api/ocr.py                 /ocr endpoints
+              │   └─ services/ocr_service.py
+              │       └─ ai/pipeline/pipeline_controller.py
+              └─ sharing.py                 /shares endpoints
 ```
 
-The desktop UI and backend API contract remain the integration boundary. The root `app/` tree is retained for the existing OCR/AI implementation and training ecosystem; the desktop service does not import the root web API entrypoint.
+An HIS uses the same API without the desktop shell. The API is the boundary: changes to the OCR engine add
+response keys and do not change existing ones.
 
-## Model training and inference
+## How a page is read
 
-Training and runtime inference remain separate. `scripts/train_trocr_medical.py` writes a Transformers checkpoint to `app/ai/models/trocr_medical_finetuned`; evaluation utilities in `scripts/` read that location. Desktop inference checks `TROCR_FINETUNED_MODEL_PATH` when set, then the root training output and the legacy backend-local checkpoint path. It uses a fine-tuned model only when the checkpoint directory exists and both processor and model load. On failure it logs and tries `TROCR_MODEL_NAME` (default `microsoft/trocr-base-handwritten`), then the existing small handwritten model fallback. Checkpoints are local artifacts and are not included in Git.
+1. **Decode.** `services/document_processing_service.py` turns images and PDF pages into upright page images. A
+   page with no orientation tag is checked from its content.
+2. **Preprocess.** `ai/preprocessing/` applies the chosen mode (`balanced`, `high-contrast`, `grayscale`,
+   `none`). Screen and digital pages are never turned black and white.
+3. **Find lines.** PP-OCRv6 detects text. On handwritten pages, slanted, curved and touching lines are separated
+   and straightened.
+4. **Read.** Lines PP-OCR reads confidently stay printed. The rest are read by both PP-OCR and TrOCR, and a rule
+   fitted on validation data keeps the better reading.
+5. **Correct spelling.** A context model fixes handwriting misspellings and protects drug names, doses and names.
+   The original reading is kept.
+6. **Review.** Doubtful words are flagged with suggestions. A line nobody can stand behind is left out of the
+   text and returned in `unread_lines`.
+7. **Local AI (optional).** A Qwen3-VL model re-reads unsure lines, corrects jumbled words and flags each change.
+8. **Extract and format.** Patient details, medicines and lab rows are extracted, and the page is laid out in the
+   hospital's section order.
+9. **Evidence.** Each field gets its place on the page and its checks, the optional AI field check ranks its
+   readings, and the page gets a verdict.
 
-## Request processing
+File-by-file details are in [AIML_CODE_MAP.md](AIML_CODE_MAP.md).
 
-The primary FastAPI service accepts images and PDFs through `/ocr/extract`, crops through `/ocr/extract-region`, corrections through `/ocr/correct`, and text exports through `/ocr/export/txt`. The controller renders PDF pages, preprocesses each page according to the selected mode, runs OCR, and normalizes results for the existing desktop UI. See `/openapi.json` from a running service for the current definitive schema.
+## Two copies of the OCR code
 
-`backend/app/ai/preprocessing/preprocessing_pipeline.py` implements the explicit `balanced`, `high-contrast`, `grayscale`, and `none` presets. Omitted preprocessing options retain the legacy input-mode dispatch. Unsupported values are rejected.
+`backend/app/ai/` is what the desktop app and API run. `app/ai/` is a copy that the training and benchmark
+scripts in `scripts/` import, and it also holds the model weights the backend loads. The
+root copy of the main engine is older, so accuracy is measured with `backend/scripts/`. A change to a module that
+training relies on (such as `htr_engine.py`) has to be made in both places. `app/main.py` and `app/api/ocr.py` are an earlier web API over that copy;
+the desktop app does not use them.
 
-## Repository boundaries
+## Training
 
-- `src/`, `electron-main.cjs`, root `package.json`: desktop client and Electron shell
-- `backend/`: primary desktop API, OCR runtime, schemas, and tests
-- `app/`: retained root AI/OCR implementation and model output path used by training scripts
-- `scripts/`: fine-tuning and evaluation tools
-- `datasets/`, `config/`: data and configuration resources
-- `docs/`: desktop setup, operations, test plan, and this architecture note
-
-Website-only `frontend/` and web deployment adapters/configuration have been retired. Installer packaging, SDK distribution, and HIS integration are not part of this phase.
+`scripts/train_trocr_medical.py` writes a checkpoint to `app/ai/models/trocr_medical_finetuned` only when it beats
+the installed one on held-out tests. The backend looks for `TROCR_FINETUNED_MODEL_PATH`, then that folder, then the
+same path under `backend/`, and falls back to a base TrOCR model. See [HTR_TRAINING.md](HTR_TRAINING.md).

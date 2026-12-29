@@ -23,14 +23,6 @@ def test_full_pipeline_end_to_end(tmp_path):
             "deskew": {"enabled": False},
             "normalize": {"target_height": 800, "maintain_aspect_ratio": True}
         },
-        "features": {
-            "line_features": {"enabled": True, "compute_height": True},
-            "word_features": {"enabled": True},
-            "spacing_features": {"enabled": True},
-            "slant_features": {"enabled": True},
-            "stroke_features": {"enabled": True},
-            "baseline_features": {"enabled": True}
-        },
         "pipeline": {
             "directories": {"json_output": str(tmp_path)}
         }
@@ -45,7 +37,7 @@ def test_full_pipeline_end_to_end(tmp_path):
     with open(str(out_path), 'r') as f:
         data = json.load(f)
         
-    assert data["schema_version"] == "1.0"
-    assert "line_features" in data
-    assert "word_features" in data
-    assert "character_features" in data
+    assert data["status"] == "success"
+    assert data["pages"] == 1
+    assert isinstance(data["blocks"], list)
+    assert "raw_text" in data

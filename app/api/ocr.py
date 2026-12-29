@@ -13,7 +13,7 @@ from app.core.logging import logger
 router = APIRouter()
 controller = PipelineController()
 
-TEMP_BASE = os.path.join(tempfile.gettempdir(), 'ocr_document_temp')
+TEMP_BASE = os.path.join(tempfile.gettempdir(), 'medintel_temp')
 CORRECTIONS_FILE = os.path.join(TEMP_BASE, 'corrections.json')
 
 class CorrectionRequest(BaseModel):
@@ -202,7 +202,7 @@ async def submit_correction(req: CorrectionRequest):
         logger.error(f'Failed to save correction: {e}')
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get('/benchmark', summary='Retrieve OCR Document Reading System benchmark performance report across document categories')
+@router.get('/benchmark', summary='Retrieve MedIntel AI OCR Studio benchmark performance report across document categories')
 async def get_benchmark_report():
     paths = [
         'outputs/phase8_benchmark_report.json',
@@ -221,7 +221,7 @@ async def get_benchmark_report():
             
     return {
         'status': 'success',
-        'system': 'OCR Document Reading System Engine',
+        'system': 'MedIntel AI OCR Studio Engine',
         'metrics': {
             'prescriptions': {'cer': '8.5%', 'wer': '14.2%', 'avg_time_sec': 0.12},
             'lab_reports': {'cer': '2.1%', 'wer': '4.3%', 'avg_time_sec': 0.14},

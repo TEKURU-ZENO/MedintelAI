@@ -7,14 +7,14 @@ import numpy as np
 from app.ai.utils.logger import get_logger
 from app.ai.utils.pdf_handler import load_document_pages
 from app.ai.preprocessing.preprocessing_pipeline import run_preprocessing_pipeline
-from app.ai.ocr.ocr_engine import OCRDocumentReadingEngine, MedIntelOCREngine
+from app.ai.ocr.ocr_engine import MedIntelOCREngine
 from app.ai.ocr.lens_engine import GoogleLensOCREngine, ScreenCoordinateMapper
 
 logger = get_logger(__name__)
 
 class PipelineController:
     """
-    OCR Document Reading System Pipeline Controller.
+    MedIntel OCR pipeline controller.
     Accepts arbitrary documents (Image files, image bytes, or multi-page PDFs),
     runs resolution-preserving preprocessing, hybrid OCR extraction, reading-order reconstruction,
     Google-Lens screen and snippet OCR, and structured JSON + .txt export.
@@ -22,10 +22,10 @@ class PipelineController:
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
         self.preprocess_config = self.config.get("preprocessing", {})
-        self.ocr_engine = OCRDocumentReadingEngine()
+        self.ocr_engine = MedIntelOCREngine()
         self.lens_engine = GoogleLensOCREngine(rapid_ocr=self.ocr_engine._rapid_ocr)
-        self.output_dir = os.path.join(tempfile.gettempdir(), "ocr_document_json")
-        self.txt_output_dir = os.path.join(tempfile.gettempdir(), "ocr_document_txt")
+        self.output_dir = os.path.join(tempfile.gettempdir(), "medintel_json")
+        self.txt_output_dir = os.path.join(tempfile.gettempdir(), "medintel_txt")
 
     def process_document(
         self,

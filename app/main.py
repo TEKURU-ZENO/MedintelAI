@@ -8,7 +8,7 @@ import tempfile
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(
-    title="OCR Document Reading System API",
+    title="MedIntel AI OCR Studio API",
     version="1.0.0",
     description="Production Document OCR Engine combining OpenCV preprocessing, RapidOCR layout detection, and TrOCR handwriting extraction.",
 )
@@ -23,7 +23,7 @@ app.add_middleware(
 )
 
 # Mount temporary directory safely for read-only serverless environments
-temp_dir = os.path.join(tempfile.gettempdir(), "ocr_document_temp")
+temp_dir = os.path.join(tempfile.gettempdir(), "medintel_temp")
 try:
     os.makedirs(temp_dir, exist_ok=True)
     app.mount("/temp", StaticFiles(directory=temp_dir), name="temp")
@@ -32,18 +32,12 @@ except Exception as e:
 
 @app.get("/health", tags=["System"])
 async def health_check():
-    """Returns 200 OK if OCR Document Reading System server is running."""
+    """Returns 200 OK if MedIntel AI OCR Studio server is running."""
     logger.info("Health check endpoint pinged")
-    return {"status": "ok", "system": "OCR Document Reading System", "version": "1.0.0"}
+    return {"status": "ok", "system": "MedIntel AI OCR Studio", "version": "1.0.0"}
 
 from app.api.ocr import router as ocr_router
-app.include_router(ocr_router, prefix="/ocr", tags=["OCR Document Reading System"])
-
-try:
-    from app.api.auth import router as auth_router
-    app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
-except Exception as e:
-    logger.warning(f"Auth router not mounted: {e}")
+app.include_router(ocr_router, prefix="/ocr", tags=["MedIntel AI OCR Studio"])
 
 
 

@@ -1,4 +1,4 @@
-from app.ai.ocr.ocr_engine import OCRDocumentReadingEngine, MedIntelOCREngine
+from app.ai.ocr.ocr_engine import MedIntelOCREngine
 from app.ai.ocr.lens_engine import (
     GoogleLensOCREngine,
     ScreenCoordinateMapper,
@@ -11,7 +11,6 @@ from app.ai.ocr.lens_engine import (
 )
 
 __all__ = [
-    "OCRDocumentReadingEngine",
     "MedIntelOCREngine",
     "GoogleLensOCREngine",
     "ScreenCoordinateMapper",

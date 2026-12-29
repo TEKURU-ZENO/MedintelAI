@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app.core.document_errors import DocumentProcessingError
 
-logger = logging.getLogger("akshara_backend")
+logger = logging.getLogger("medintel_backend")
 
 
 def error_payload(code: str, message: str, details: Dict[str, Any] | None = None) -> dict:

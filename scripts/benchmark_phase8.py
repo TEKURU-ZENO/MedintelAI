@@ -20,7 +20,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 root_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root_dir))
 
-from app.ai.ocr.ocr_engine import OCRDocumentReadingEngine
+from app.ai.ocr.ocr_engine import MedIntelOCREngine
 from app.ai.ocr.lens_engine import GoogleLensOCREngine, ScreenCoordinateMapper
 from app.ai.pipeline.pipeline_controller import PipelineController
 from datasets.handwriting_pipeline import HandwritingAugmentationEngine
@@ -317,7 +317,7 @@ class Phase8BenchmarkRunner:
         hw_cers, hw_wers, hw_latencies = [], [], []
         for s in hw_samples:
             t0 = time.perf_counter()
-            res = self.hybrid_engine.process_document(cv2.imread(s["image_path"]), doc_name=s["id"], input_mode="auto")
+            res = self.hybrid_engine.process_document(cv2.imread(str(root_dir / s["image_path"])), doc_name=s["id"], input_mode="auto")
             t_el = (time.perf_counter() - t0) * 1000.0
             cer = calculate_cer(s["text"], res.get("raw_text", ""))
             wer = calculate_wer(s["text"], res.get("raw_text", ""))
@@ -375,7 +375,7 @@ class Phase8BenchmarkRunner:
         ro_scores = []
         for s in printed_samples + mixed_samples[:3]:
             gt_lines = [l.strip() for l in s["text"].split("\n") if l.strip()]
-            img = cv2.imread(s["image_path"])
+            img = cv2.imread(str(root_dir / s["image_path"]))
             if img is not None:
                 res = self.hybrid_engine.process_document(img, doc_name=s["id"])
                 pred_lines = [b.get("text", "").strip() for b in res.get("blocks", []) if b.get("text")]

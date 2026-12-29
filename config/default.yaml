@@ -3,7 +3,6 @@
 # Paths are relative to the project root
 pipeline:
   preprocessing_config: "config/preprocessing.yaml"
-  features_config: "config/features.yaml"
 
   directories:
     json_output: "outputs/json"

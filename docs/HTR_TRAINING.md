@@ -2,7 +2,7 @@
 
 The hybrid OCR engine routes handwritten line / word crops to a fine-tuned TrOCR model. This document
 covers how that model is trained, evaluated and installed. Nothing here changes the OCR API or SDK
-surface: `OCRDocumentReadingEngine._trocr_recognize()` still returns `(text, confidence)`.
+surface: `MedIntelOCREngine._trocr_recognize()` still returns `(text, confidence)`.
 
 ## Components
 
@@ -139,7 +139,7 @@ Added on top of the page pipeline; none of it changes the OCR API shape (new fie
 | Spelling correction | `app/ai/ocr/htr_language_model.py`, `scripts/fit_spell_correction.py` | Noisy-channel correction of handwriting lines: SymSpell candidates from the checkpoint's lexicon, a handwriting confusion channel (u/r, a/o, rn/m, cl/d...) and DistilGPT-2 context. Never touches known words, drug names, acronyms, mid-line capitalised words (names) or words next to doses. Weights in `<checkpoint>/spell_correction.json`, fitted with a rule that rejects any medical-source regression. Blocks keep `raw_text` and list `corrections` |
 | Reading choice | `app/ai/ocr/htr_language_model.py` (`choose_reading`), `scripts/fit_reading_choice.py` | Before spelling correction each line is checked against the other recogniser's reading of the same crop. An unknown word becomes the formulary drug the other reading spells within two look-alike edits, even when that reader ran it into its dose ("Tab ParID 40mg" / "Tab. PanD40nmg" -> Pan-D). Where the other reading has a different real word in the same place, DistilGPT-2 picks the one that fits the line by `reading_margin` nats, less `clinical_prior` when the other word is in `app/ai/ocr/clinical_terms.txt` and this one is not ("gun paint" / "gum paint", "General Dictionary" / "General Dentistry"). A drug name is never traded for an English word. `reading_margin` 1.0 is fitted on the ensemble crops in both directions with no source allowed to get worse (test CER of PP-OCR-read lines: Kaggle Rx 0.168 -> 0.106, RxHandBD 0.413 -> 0.380, GNHK 0.156 -> 0.147, IAM 0.189 -> 0.179; TrOCR-read lines change by under 0.002). `clinical_prior` 4.0 is set by hand: the crops hold no clinical-term swaps, so the fit cannot see it; it only acts on words in the clinical list and is checked on the gold pages. Changes are listed in `corrections` with `reason: "other reading"` / `"drug in other reading"` |
 | Image-checked spelling (off) | `app/ai/ocr/htr_engine.py` (`score_texts`), `scripts/fit_spell_correction.py --image` | TrOCR's teacher-forced likelihood of each candidate line given the crop can join the spelling gain (`image_weight`) or veto a candidate (`image_veto`). It separates the true line from a one-letter misspelling 35/35 times, but it favours TrOCR's own reading, so it adds nothing on TrOCR lines, and on PP-OCR lines the fitted gain (about 0.003 CER on GNHK / IAM) came with a loss on Kaggle Rx. Left at `image_weight` 0 |
-| AI word suggestions (opt-in) | `app/ai/ocr/ai_word_review.py`, `app/ai/ocr/vlm_reader.py`, `scripts/eval_ai_suggestions.py` | `HTR_AI_SUGGESTIONS=1` (GPU, local Qwen3-VL-2B) re-reads unsure lines, up to 40 per document, as cropped and enlarged with boosted contrast, given both OCR readings and the neighbouring lines. A word is proposed only when both looks agree at model confidence >= 0.85, it stays close to what was read, a known word is not traded for an unknown one, and on medicine lines it names a listed drug or matches the other reader. Proposals are `block.review` flags (kind `ai`, or `ai_suggestion` on an existing flag) with `evidence`, the line's box and `confirm: true` for medicines and numbers; `review_summary.ai_suggestions` counts them. **The text is not changed** unless `HTR_AI_CORRECT=1` (then jumbled words are corrected and flagged `ai_corrected`; see FIELD_EVIDENCE.md): the reviewer accepts, dismisses or edits in the Review tab, which shows the handwriting beside the word. Peak GPU allocation with TrOCR loaded: 7.1 GB |
+| AI word suggestions (on in the desktop app) | `app/ai/ocr/ai_word_review.py`, `app/ai/ocr/vlm_reader.py`, `scripts/eval_ai_suggestions.py` | `HTR_AI_SUGGESTIONS=1` (GPU, local Qwen3-VL) re-reads unsure lines, up to 40 per document, as cropped and enlarged with boosted contrast, given both OCR readings and the neighbouring lines. A word is proposed only when both looks agree at model confidence >= 0.85, it stays close to what was read, a known word is not traded for an unknown one, and on medicine lines it names a listed drug or matches the other reader. Proposals are `block.review` flags (kind `ai`, or `ai_suggestion` on an existing flag) with `evidence`, the line's box and `confirm: true` for medicines and numbers; `review_summary.ai_suggestions` counts them. **The text is not changed** unless `HTR_AI_CORRECT=1` (then jumbled words are corrected and flagged `ai_corrected`; see FIELD_EVIDENCE.md): the reviewer accepts, dismisses or edits in the Review tab, which shows the handwriting beside the word. GPU memory per model is in FIELD_EVIDENCE.md |
 | Word review | `app/ai/ocr/text_review.py` | Grammarly-style flags, `block.review` = `[{word, start, end, kind, suggestions, reason}]` with offsets into `block.text`, and `result.review_summary` (`flagged_words`, `lines_to_check`). `ambiguous`: the two recognisers read a word differently and the other reading is made of real words (its garbles are ignored); `spelling`: not a known word, drug, number or abbreviation, with LM-ranked suggestions (drug names only beside a dose); `corrected`: auto-corrected, the original reading is offered to revert. Names and words beside a dose are flagged only on unsure lines; lines under 0.6 confidence get `needs_review`. The text is never edited. Printed-path lines of scans and photos are spell-corrected too (not screen / digital input); a correction of a word broken across lines ("recommenda" / "tion") is undone so the formatter can rejoin it |
 | Formatted reading | `app/ai/ocr/document_formatter.py` | `result.formatted_text`, the document as a clinician would retype it: letterhead first; one patient line (`Patient: ... \| Age/Sex: ... \| Date: ...`) where the fields sit; prescriptions as `Rx` plus numbered medicine lines with dose, frequency, duration, timing (margin notes folded in) and instructions; lab tables as `test \| value unit \| ref range \| HIGH/LOW`; wrapped lines rejoined into paragraphs (hyphenated and unhyphenated word breaks); a side column split at a clear gutter is read after the main text as its own paragraph, unless both sides line up row by row (table / form); footer and `[Signature]` last. `raw_text` keeps the as-read order. The studio shows the formatted view by default with an "As read" toggle, and a Review tab whose suggestion chips replace the word in the text |
 | Section template | `app/ai/ocr/document_formatter.py`, `app/ai/ocr/format_template.json` | Clinical pages (medicines, lab rows, a written section heading or vitals) come out in a fixed section order whatever order the page is written in: patient, vitals, complaints, examination, diagnosis, Rx, labs, investigations, advice, follow-up, notes. A line goes to the section its heading names (C/O, H/O, O/E, Dx, Imp, Inv, Adv, F/U...), else by content (medicines, lab rows, vitals such as `BP 120/80` / `RR - 22/min`, follow-up phrases), else to the section of the heading above it; text below the medicines goes to advice and text with no section to notes, so nothing is dropped. Clinical sections keep the doctor's lines as items; only notes are reflowed. A side column starts its own context. The hospital's own format is a JSON file (`OCR_FORMAT_TEMPLATE`): section keys, printed titles, order and the headings its doctors write. `result.sections` gives the same sections for an HIS form (`{template, letterhead, sections: [{key, title, lines, medications}], signature}`); notebook and letter pages keep the plain reading and get `sections: null` |
@@ -162,6 +162,8 @@ Extra runtime knobs:
 | `HTR_FIELD_CHECK` | `0` (`1` in the desktop app) | `1` lets a local vision-language model rank each critical field's readings (CUDA GPU; see FIELD_EVIDENCE.md). It routes fields to review or settles soft doubts; it changes a value only with `HTR_AI_CORRECT=1`, and then always routes it to review |
 | `HTR_VLM_QUANT` | `4bit` over 3B | `4bit`, `8bit` or `none` for the local vision-language model |
 | `HTR_VLM_EMBED_CPU` | `1` for 6B+ in 4-bit | keeps the model's token-embedding table in system RAM to save about 1.2 GB of GPU memory |
+| `HTR_VLM_MAX_PIXELS` | `800000` | Line crops larger than this are scaled down before the AI reads them |
+| `HTR_VLM_MIN_FREE_GB` | `1.0` | The AI step is skipped when less GPU memory than this is free |
 | `HTR_VLM` | `0` | `1` enables the local VLM re-read (needs `vlm.json`, a CUDA GPU and transformers >= 4.57) |
 | `HTR_VLM_MODEL` | from `vlm.json`; otherwise the largest Qwen3-VL already downloaded that fits the GPU (4B on an 8 GB card) | Hugging Face id or local path of the VLM |
 | `OCR_FEEDBACK_DATASET` | `0` | `1` stores extractions and turns corrections into training pairs |
@@ -190,72 +192,30 @@ python scripts/evaluate_gold.py --only gnhk_eng_AF_036 --verbose
 Metrics: row-level line CER / WER (gold lines matched to reading rows), word F1 (order-free), insertion
 rate, page CER, Kendall tau of reading order, field F1 on structured facts, seconds per page.
 
-Results (GPU, RTX 5050; line CER / word F1 / page CER):
+Current results are in [BENCHMARK.md](BENCHMARK.md). How each stage of work moved them (GPU, line CER / word F1 /
+page CER):
 
-| Group | Baseline | + EXIF orientation, layout roles, spelling, structuring | + median-band rows | + spelling on printed-path lines of scans, review, formatting (current, v6) |
-| :--- | :--- | :--- | :--- | :--- |
-| printed (8) | 0.005 / 0.967 / 0.005 | 0.005 / 0.967 / 0.005 | 0.005 / 0.967 / 0.005 | 0.005 / 0.971 / 0.004 |
-| rxsynth (20) | 0.101 / 0.865 / 0.111 | 0.096 / 0.870 / 0.105 | 0.096 / 0.870 / 0.105 | 0.096 / 0.876 / 0.104 |
-| user_pages (3) | 0.244 / 0.716 / 0.168 | 0.231 / 0.722 / 0.161 | 0.231 / 0.722 / 0.161 | **0.226 / 0.752 / 0.156** |
-| gnhk (20) | 0.422 / 0.580 / 0.516 | 0.273 / 0.700 / 0.383 | **0.245** / 0.700 / 0.380 | 0.245 / 0.702 / 0.380 |
-| funsd (15) | 0.699 / 0.804 / 0.277 | 0.698 / 0.805 / 0.276 | **0.673** / 0.805 / 0.274 | 0.672 / 0.808 / 0.273 |
+| Group | First baseline | + orientation, layout roles, spelling, structuring | + review and formatting | + reading choice, Indian brand list | + unread lines, row splitting | + line following, reader fusion (current) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| printed (8) | 0.005 / 0.967 / 0.005 | 0.005 / 0.967 / 0.005 | 0.005 / 0.971 / 0.004 | unchanged | unchanged | 0.005 / 0.971 / 0.004 |
+| rxsynth (20) | 0.101 / 0.865 / 0.111 | 0.096 / 0.870 / 0.105 | 0.096 / 0.876 / 0.104 | 0.095 / 0.877 / 0.104 | 0.076 / 0.877 / 0.104 | **0.062 / 0.897 / 0.091** |
+| user_pages (3) | 0.244 / 0.716 / 0.168 | 0.231 / 0.722 / 0.161 | 0.226 / 0.752 / 0.156 | 0.213 / 0.795 / 0.137 | unchanged | **0.203 / 0.812 / 0.127** |
+| gnhk (20) | 0.422 / 0.580 / 0.516 | 0.245 / 0.700 / 0.380 | 0.245 / 0.702 / 0.380 | 0.244 / 0.706 / 0.379 | 0.224 / 0.707 / 0.374 | **0.215 / 0.714 / 0.357** |
+| funsd (15) | 0.699 / 0.804 / 0.277 | 0.673 / 0.805 / 0.274 | 0.672 / 0.808 / 0.273 | 0.672 / 0.810 / 0.271 | 0.642 / 0.810 / 0.270 | **0.638** / 0.810 / 0.275 |
+| cursive (5) | n/a | n/a | n/a | n/a | 0.169 / 0.794 / 0.143 | **0.136 / 0.815 / 0.115** |
 
-Structured field F1: 0.93 on rxsynth, 0.70 on the real prescription page (margin timing written over two
-lines, or fused by the detector onto a medicine line, is attached to the medicines it spans; lab rows split
-into table cells are read whole). Seconds per page on the GPU with all of the above: printed 2.8, rxsynth
-5.2, GNHK 9.9, FUNSD 12.6, real prescription / notebook pages 16 (orientation check about 0.8 s of that
-on CPU). Close other GPU apps first: a game launcher overlay sharing the 8 GB card stalled the run.
+Field F1 is 0.932 on rxsynth and 0.75 on the real prescription page. The harness scores reading rows and fields, not
+section order; `backend/tests/test_review_and_format.py` covers the order (jumbled pages, shuffled detector order, a
+hospital template). Close other GPU apps before a run: a game launcher overlay sharing the 8 GB card stalled one.
 
-v8 (full GPU run, `outputs/gold_eval/v8.json`), adding paediatric Rx parsing (concentration, Q6H, weight,
-wrapped preparation words), the scribble-signature rule, the bundled Indian brand list and the reading choice
-(line CER / word F1 / page CER):
-
-| Group | v6 | v8 |
-| :--- | :--- | :--- |
-| printed (8) | 0.005 / 0.971 / 0.004 | 0.005 / 0.971 / 0.004 |
-| rxsynth (20) | 0.096 / 0.876 / 0.104, field F1 0.927 | 0.095 / 0.877 / 0.104, field F1 0.932 |
-| user_pages (3) | 0.226 / 0.752 / 0.156, field F1 0.70 | **0.213 / 0.795 / 0.137**, field F1 0.75 |
-| gnhk (20) | 0.245 / 0.702 / 0.380 | 0.244 / 0.706 / 0.379 |
-| funsd (15) | 0.672 / 0.808 / 0.273 | 0.672 / 0.810 / 0.271 |
-
-Of 66 pages, 13 improved and two FUNSD forms slipped slightly (word F1 0.626 -> 0.614 on one, line CER
-0.429 -> 0.432 on another). The White Tusk prescription's medicine block now reads exactly (Pan-D,
-Hexigel gum paint massage, "General Dentistry").
-
-v9 (section template, follow-up and stray-duration fixes in the structurer): every page scores the same as v8.
-The harness scores reading rows and structured fields, not section order; the order is covered by the tests in
-`backend/tests/test_review_and_format.py` (jumbled pages, shuffled detector order, a hospital template).
-
-v11 (unsupported short lines left out, separate handwritten blocks split into rows; line CER / word F1 / page CER):
-
-| Group | v9 | v11 |
-| :--- | :--- | :--- |
-| printed (8) | 0.005 / 0.971 / 0.004 | unchanged |
-| rxsynth (20) | 0.095 / 0.877 / 0.104 | **0.076** / 0.877 / 0.104 |
-| user_pages (3) | 0.213 / 0.795 / 0.137 | unchanged |
-| gnhk (20) | 0.244 / 0.706 / 0.379 | **0.224** / 0.707 / 0.374 |
-| funsd (15) | 0.672 / 0.810 / 0.271 | **0.642** / 0.810 / 0.270 |
-| cursive (5, new study-note pages) | n/a | 0.169 / 0.794 / 0.143 |
-
-Reading-order tau fell slightly on five pages (lowest change: 0.824 -> 0.784 on one FUNSD form), because side text now reads as its own rows. Cursive pages range from 0.016 / 0.975 (neat) to 0.403 / 0.703 (a page of scattered notes and braces).
-
-v14 (messy handwriting). Four changes, all in the handwriting path:
+The last stage, for messy handwriting, made four changes:
 
 - **Line following** (`htr_layout.straighten_line`): where neighbouring lines intrude into a crop, the line's ink path is followed and straightened. Each recogniser reads both versions and keeps the straightened one only when it has at least three words and is 0.02 more confident.
 - **Line ends and braces**: a box starting where a curving line ends joins that line; braces touching text are found from their upright strokes; page edges and their shadows are no longer separators; text right after a brace starts its own row.
 - **Stacked lists**: three or more handwritten blocks gathered into one reading row but lying over each other become separate rows. Two stay together, since they are often one wrapped note ("after / meals").
 - **Reader fusion** (`ContextSpellCorrector.fuse_readings`, `fusion_*` in `spell_correction.json`): PP-OCR's word, or the dictionary word nearest it, can replace a TrOCR word when language-model gain + 3 x (closeness to PP-OCR's word) exceeds 2. Fitted on half of the handwritten gold pages; on the other half word F1 rose 0.769 -> 0.783 and line CER fell 0.169 -> 0.166, before the safety rules. Those rules came from the full run, where unguarded fusion produced "With food" -> "With good" and "Patient" -> "Parent": drug and clinical terms, capitalised and all-capitals words, and labels ending in ":" never change, and a line holding a dose, form or number changes only into a listed drug. Changes are listed in the block's `corrections`.
 
-| Group | v11 | v14 |
-| :--- | :--- | :--- |
-| printed (8) | 0.005 / 0.971 / 0.004 | unchanged |
-| rxsynth (20) | 0.076 / 0.877 / 0.104 | **0.062 / 0.897 / 0.091** (field F1 0.932, unchanged) |
-| user_pages (3) | 0.213 / 0.795 / 0.137 | **0.203 / 0.812 / 0.127** |
-| gnhk (20) | 0.224 / 0.707 / 0.374 | **0.215 / 0.714 / 0.357** |
-| funsd (15) | 0.642 / 0.810 / 0.270 | **0.638** / 0.810 / 0.275 |
-| cursive (5) | 0.169 / 0.794 / 0.143 | **0.136 / 0.815 / 0.115** |
-
-Pages that got worse: `gnhk_eng_AS_042` (line CER 0.417 -> 0.460), `gnhk_eng_AF_085` (0.072 -> 0.100), `notes_machine_learning` (0.026 -> 0.032) and `funsd_87086073` (0.365 -> 0.459), where a signature is now printed as text because the straightened reading looks too much like PP-OCR's for the scribble rule. A looser stacked-list rule scored better on GNHK (0.176) but split "after / meals" on a prescription, so it was not kept. The all-capitals fusion rule was added after this run and checked on a few pages only.
+Pages that got worse in that stage: `gnhk_eng_AS_042` (line CER 0.417 -> 0.460), `gnhk_eng_AF_085` (0.072 -> 0.100), `notes_machine_learning` (0.026 -> 0.032) and `funsd_87086073` (0.365 -> 0.459), where a signature is now printed as text because the straightened reading looks too much like PP-OCR's for the scribble rule. A looser stacked-list rule scored better on GNHK (0.176) but split "after / meals" on a prescription, so it was not kept. The all-capitals fusion rule was added after this run and checked on a few pages only.
 
 AI suggestions at the installed gate (`scripts/eval_ai_suggestions.py`, unsure held-out crops, 80 per source, before the medicine rule): GNHK 7 of 10 right, IAM 6 of 7, RxHandBD 1 of 5, Kaggle Rx 0 of 1. On eight real pages they added 14 proposals, 10 right; none replaced a word that was right. They propose few words: use them as a second opinion.
 
@@ -319,7 +279,7 @@ handwritten page; with a CUDA build of torch in the app environment the same pag
 GNHK words 7% / RxHandBD 25% / Kaggle BD 13% / synthetic 20%, RTX 5050, ~3 h. Held-out test, beam 4,
 case-insensitive CER:
 
-| Test set | Previous (small, 2026-10-24) | Current (base) |
+| Test set | Small (2026-10-24) | Base (2026-10-25) |
 | :--- | ---: | ---: |
 | IAM-line (1,500 general English lines) | 0.096 | **0.062** |
 | GNHK lines (1,500 camera-captured lines) | 0.362 | **0.103** |

@@ -9,7 +9,7 @@ import tempfile
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(
-    title="OCR Document Reading System API",
+    title="MedIntel AI OCR Studio API",
     version="1.0.0",
     description="Production Document OCR Engine combining OpenCV preprocessing, RapidOCR layout detection, and TrOCR handwriting extraction.",
 )
@@ -39,9 +39,9 @@ except Exception as e:
 
 @app.get("/health", tags=["System"])
 async def health_check():
-    """Returns 200 OK if OCR Document Reading System server is running."""
+    """Returns 200 OK if MedIntel AI OCR Studio server is running."""
     logger.info("Health check endpoint pinged")
-    return {"status": "ok", "system": "OCR Document Reading System", "version": "1.0.0"}
+    return {"status": "ok", "system": "MedIntel AI OCR Studio", "version": "1.0.0"}
 
 @app.get("/health/ready", tags=["System"])
 async def readiness():
@@ -60,7 +60,7 @@ async def readiness():
     return {"ready": models["printed_ocr"], "models": models}
 
 from app.api.ocr import router as ocr_router
-app.include_router(ocr_router, prefix="/ocr", tags=["OCR Document Reading System"])
+app.include_router(ocr_router, prefix="/ocr", tags=["MedIntel AI OCR Studio"])
 
 # Share-link endpoints are added without replacing the existing OCR engine.
 try:
@@ -68,9 +68,3 @@ try:
     app.include_router(sharing_router)
 except ImportError as exc:
     logger.warning(f"Share-link router not mounted: {exc}")
-
-try:
-    from app.api.auth import router as auth_router
-    app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
-except Exception as e:
-    logger.warning(f"Auth router not mounted: {e}")

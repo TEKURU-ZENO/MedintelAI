@@ -132,7 +132,7 @@ def run_benchmark():
 
     output_data = {
         "status": "success",
-        "system": "OCR Document Reading System Engine",
+        "system": "MedIntel AI OCR Studio Engine",
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "overall": {
             "cer": f"{sum(all_cer)/max(1, len(all_cer)) * 100:.1f}%",

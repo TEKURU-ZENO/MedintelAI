@@ -10,7 +10,7 @@ from typing import Dict, List, Any
 root_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root_dir))
 
-from app.ai.ocr.ocr_engine import OCRDocumentReadingEngine
+from app.ai.ocr.ocr_engine import MedIntelOCREngine
 from app.ai.ocr.medical_postprocessor import MedicalVocabularyPostProcessor
 from scripts.benchmark_ocr import calculate_cer, calculate_wer
 
@@ -29,7 +29,7 @@ def evaluate_medical_ocr():
     samples = manifest.get("samples", [])
     print(f"Loaded {len(samples)} medical documents from {dataset_manifest_path.name}")
 
-    engine = OCRDocumentReadingEngine()
+    engine = MedIntelOCREngine()
     postprocessor = MedicalVocabularyPostProcessor()
 
     category_stats = {}
@@ -43,7 +43,7 @@ def evaluate_medical_ocr():
 
     for idx, s in enumerate(samples, 1):
         cat = s["category"]
-        img_path = s["image_path"]
+        img_path = str(root_dir / s["image_path"])
         gt_text = s["text"]
         gt_entities = s.get("entities", {})
 

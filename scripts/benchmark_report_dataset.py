@@ -97,7 +97,7 @@ def benchmark_report_dataset(samples: int = 10):
     print(f"Benchmark results saved to: {report_file}")
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Benchmark OCR Document Reading System on Report Dataset")
+    parser = argparse.ArgumentParser(description="Benchmark MedIntel AI OCR Studio on Report Dataset")
     parser.add_argument("--samples", type=int, default=10, help="Number of test samples (default: 10, 0 for all 50)")
     args = parser.parse_args()
     benchmark_report_dataset(samples=args.samples)
